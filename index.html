@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analizador Cinemático Inteligente Pro - HOLOBODY</title>
+    <script src="https://docs.opencv.org/4.x/opencv.js" type="text/javascript"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="container">
+    <h1>Analizador Cinemático Inteligente Pro</h1>
+    <div class="subtitle">Mapeo de Trayectorias, Simulación Interactiva y Calibración — HOLOBODY</div>
+
+    <!-- Pestañas -->
+    <div class="nav-tabs">
+        <button class="tab-btn active" onclick="cambiarTab('manualTab', this)">📖 Manual de Usuario (PDF)</button>
+        <button class="tab-btn" onclick="cambiarTab('mruTab', this)">🏎️ Experimento: MRU / MRUA</button>
+        <button class="tab-btn" onclick="cambiarTab('caidaTab', this)">🍎 Experimento: Caída Libre</button>
+        <button class="tab-btn" onclick="cambiarTab('simTab', this)">🎮 Simulación Interactiva</button>
+    </div>
+
+    <!-- Manual del funcionamiento-->
+    <div id="manualTab" class="tab-content active">
+        <div class="pdf-toolbar">
+            <span style="font-weight: bold; color: #38bdf8;">Guía Oficial de Operación y Fundamentos Físicos</span>
+            <a href="manual_holobody.pdf" download="Manual_HOLOBODY.pdf" class="btn-download">📥 Descargar PDF Completo</a>
+        </div>
+        <div class="pdf-viewer-container">
+            <object data="manual_holobody.pdf" type="application/pdf">
+                <iframe src="manual_holobody.pdf">
+                    <p>Tu navegador no soporta el visualizador embebido de PDF.
+                       <a href="manual_holobody.pdf">Haz clic aquí para descargar el manual.</a>
+                    </p>
+                </iframe>
+            </object>
+        </div>
+    </div>
+
+    <!-- Experimentos MRU y MRUA -->
+    <div id="mruTab" class="tab-content">
+        <div class="status" id="statusText">Cargando librerías de Visión Artificial (OpenCV)...</div>
+
+        <div class="grid-layout">
+            <div class="control-panel">
+                <div class="step-title">1. ARCHIVO DE VIDEO</div>
+                <label for="videoInput">Seleccionar Video del Experimento (.mp4):</label>
+                <input type="file" id="videoInput" accept="video/*">
+
+                <div class="step-title">2. ¿DE QUÉ COLOR ES EL OBJETO?</div>
+                <label for="colorFilter">Selecciona el color de la pelota / objeto:</label>
+                <select id="colorFilter"></select>
+
+                <label for="movementType">Dirección del Movimiento:</label>
+                <select id="movementType">
+                    <option value="rectilineo">Eje Lineal Puro (Estabiliza ruido lateral)</option>
+                    <option value="libre">Tiro Parabólico / Curva Libre</option>
+                </select>
+
+                <div class="step-title">3. CALIBRACIÓN DE LA ESCALA (CLICS EN VIDEO)</div>
+                <p style="margin: 0; font-size: 11px; color: #94a3b8;">Haz clic sobre el video para marcar el inicio y fin de un cuadro de tu cuadrícula.</p>
+                <div style="display:flex; gap:10px;">
+                    <div style="flex:1;">
+                        <label>Píxeles calculados:</label>
+                        <input type="number" id="pixelScale" value="50" readonly style="background: #475569; color: #fff; width:90%;">
+                    </div>
+                    <div style="flex:1;">
+                        <label>Distancia Real (cm):</label>
+                        <input type="number" id="cmScale" value="5" style="width:90%;">
+                    </div>
+                </div>
+
+                <div class="step-title">4. RECORTE DE TIEMPO</div>
+                <div style="display:flex; gap:10px;">
+                    <div style="flex:1;">
+                        <label>Inicio (s):</label>
+                        <input type="number" id="startTime" value="0" min="0" step="0.1" style="width:90%;">
+                    </div>
+                    <div style="flex:1;">
+                        <label>Fin (s):</label>
+                        <input type="number" id="endTime" value="10" min="0" step="0.1" style="width:90%;">
+                    </div>
+                </div>
+
+                <button id="processBtn" class="btn-process" style="margin-top:10px;">🚀 Ejecutar Detección Automática</button>
+                <button id="downloadBtn" class="btn-download" style="display:none; margin-top:10px; width:100%; text-align:center;">📥 Guardar Datos en Excel (.xlsx)</button>
+            </div>
+
+            <div class="viewer-panel">
+                <canvas id="canvasOutput"></canvas>
+                <video id="processedVideoPlayer" controls style="display:none; margin-top:5px;"></video>
+                <video id="videoPlayer" style="display:none;" preload="auto"></video>
+            </div>
+        </div>
+
+        <div class="physics-card" id="physicsCard">
+            <h3>📊 Diagnóstico Físico Automatizado</h3>
+            <p id="predictionText"></p>
+            <div class="metrics-grid">
+                <div class="metric-box">Distancia Recorrida<span id="mDist">0 cm</span></div>
+                <div class="metric-box">Velocidad Máxima<span id="mVelMax">0 cm/s</span></div>
+                <div class="metric-box">Aceleración Media<span id="mAccMed">0 cm/s²</span></div>
+                <div class="metric-box">Ecuación de Movimiento<span id="mEcuacion" style="font-size:13px; color:#38bdf8; font-family: monospace;">---</span></div>
+            </div>
+        </div>
+
+        <!-- Ficha de MRU -->
+        <div class="report-card" id="mruReportCard">
+            <div class="report-header">
+                <div class="report-title-group">
+                    <span class="report-badge">FICHA DE LABORATORIO • HOLOBODY</span>
+                    <h3 id="repMruTitulo">Reporte Experimental: Cinemática Lineal</h3>
+                    <div class="report-meta" id="repMruFecha">Generado automáticamente</div>
+                </div>
+                <div class="report-actions">
+                    <button class="btn-save-history" id="saveMruHistoryBtn" onclick="guardarReporteEnHistorial('mru', this)">💾 Guardar en Historial</button>
+                    <button class="btn-copy-report" id="copyMruReportBtn" onclick="copiarReporte('mru')">📋 Copiar Reporte</button>
+                </div>
+            </div>
+            <div class="report-grid" id="repMruGrid"></div>
+            <div class="report-conclusion" id="repMruConclusion"></div>
+        </div>
+
+        <div class="results-section" id="resultsSection">
+            <h2 style="color:#38bdf8; border-bottom:2px solid #334155; padding-bottom:8px;">Gráficas Cinemáticas</h2>
+            <div class="charts-container">
+                <div class="chart-box"><canvas id="chartTrayectoria" height="120"></canvas></div>
+                <div class="chart-box"><canvas id="chartVelocidad" height="100"></canvas></div>
+                <div class="chart-box"><canvas id="chartAceleracion" height="100"></canvas></div>
+            </div>
+
+            <h2 style="color:#38bdf8; border-bottom:2px solid #334155; padding-bottom:8px; margin-top:30px;">Tabla de Valores Experimentales</h2>
+            <div class="table-container">
+                <table id="dataTable">
+                    <thead>
+                        <tr>
+                            <th>Tiempo (s)</th>
+                            <th>Posición X (cm)</th>
+                            <th>Posición Y (cm)</th>
+                            <th>Velocidad (cm/s)</th>
+                            <th>Aceleración (cm/s²)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tableBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Caida libre -->
+    <div id="caidaTab" class="tab-content">
+        <div class="status" id="statusCaidaText">Cargue un video de caída libre para iniciar el rastreo vertical...</div>
+
+        <div class="grid-layout">
+            <div class="control-panel">
+                <div class="step-title">1. VIDEO DE CAÍDA LIBRE</div>
+                <label for="caidaVideoInput">Seleccionar Video (.mp4):</label>
+                <input type="file" id="caidaVideoInput" accept="video/*">
+
+                <div class="step-title">2. ¿DE QUÉ COLOR ES EL OBJETO? Y FRICCIÓN</div>
+                <label for="caidaFilter">Selecciona el color del objeto:</label>
+                <select id="caidaFilter"></select>
+
+                <div style="display:flex; gap:10px;">
+                    <div style="flex:1;">
+                        <label for="caidaMasa">Masa m (kg):</label>
+                        <input type="number" id="caidaMasa" value="0.5" step="0.05" style="width:90%;">
+                    </div>
+                    <div style="flex:1;">
+                        <label for="caidaAirDrag">Resistencia Aire (k):</label>
+                        <input type="number" id="caidaAirDrag" value="0.0" min="0" max="1" step="0.05" style="width:90%;">
+                    </div>
+                </div>
+
+                <div class="step-title">3. CALIBRACIÓN DE ESCALA Y TIEMPO</div>
+                <p style="margin: 0; font-size: 11px; color: #94a3b8;">Haz dos clics en el video para medir la referencia vertical.</p>
+                <div style="display:flex; gap:10px;">
+                    <div style="flex:1;">
+                        <label>Píxeles:</label>
+                        <input type="number" id="caidaPixelScale" value="100" readonly style="background: #475569; color: #fff; width:90%;">
+                    </div>
+                    <div style="flex:1;">
+                        <label>Altura Real (m):</label>
+                        <input type="number" id="caidaMetersScale" value="1.5" step="0.1" style="width:90%;">
+                    </div>
+                </div>
+
+                <div style="display:flex; gap:10px; margin-top:5px;">
+                    <div style="flex:1;">
+                        <label>Inicio (s):</label>
+                        <input type="number" id="caidaStartTime" value="0" min="0" step="0.1" style="width:90%;">
+                    </div>
+                    <div style="flex:1;">
+                        <label>Fin (s):</label>
+                        <input type="number" id="caidaEndTime" value="5" min="0" step="0.1" style="width:90%;">
+                    </div>
+                </div>
+
+                <button id="caidaProcessBtn" class="btn-process" style="margin-top:10px;">🍎 Procesar Caída Libre con Visión Artificial</button>
+                <button id="caidaDownloadBtn" class="btn-download" style="display:none; margin-top:10px; width:100%; text-align:center;">📥 Guardar Datos de Caída Libre en Excel (.xlsx)</button>
+            </div>
+
+            <div class="viewer-panel">
+                <canvas id="caidaCanvasOutput"></canvas>
+                <video id="caidaProcessedVideoPlayer" controls style="display:none; margin-top:5px;"></video>
+                <video id="caidaVideoPlayer" style="display:none;" preload="auto"></video>
+            </div>
+        </div>
+
+        <div class="physics-card" id="caidaCard" style="display:none;">
+            <h3>📊 Diagnóstico Experimento de Caída Libre</h3>
+            <p id="caidaExplicacion"></p>
+            <div class="metrics-grid">
+                <div class="metric-box">Altura Recorrida<span id="cDist">0.00 m</span></div>
+                <div class="metric-box">Tiempo Medido<span id="cTiempo">0.00 s</span></div>
+                <div class="metric-box">Velocidad Inicial (v₀)<span id="cVelInicial">0.00 m/s</span></div>
+                <div class="metric-box">Velocidad Final (v_f)<span id="cVelocidad">0.00 m/s</span></div>
+                <div class="metric-box">Gravedad Experimental (g)<span id="cGravedad">0.00 m/s²</span></div>
+            </div>
+            <div class="comparison-banner" id="caidaComparacionVel"></div>
+        </div>
+
+        <!-- Ficha caida libre -->
+        <div class="report-card" id="caidaReportCard">
+            <div class="report-header">
+                <div class="report-title-group">
+                    <span class="report-badge">FICHA DE LABORATORIO • HOLOBODY</span>
+                    <h3>Reporte Experimental: Caída Libre y Gravedad</h3>
+                    <div class="report-meta" id="repCaidaFecha">Generado automáticamente</div>
+                </div>
+                <div class="report-actions">
+                    <button class="btn-save-history" id="saveCaidaHistoryBtn" onclick="guardarReporteEnHistorial('caida', this)">💾 Guardar en Historial</button>
+                    <button class="btn-copy-report" id="copyCaidaReportBtn" onclick="copiarReporte('caida')">📋 Copiar Reporte</button>
+                </div>
+            </div>
+            <div class="report-grid" id="repCaidaGrid"></div>
+            <div class="report-conclusion" id="repCaidaConclusion"></div>
+        </div>
+
+        <!-- Graficas y tabla caida -->
+        <div class="results-section" id="caidaResultsSection">
+            <h2 style="color:#38bdf8; border-bottom:2px solid #334155; padding-bottom:8px;">Gráficas de Caída Libre</h2>
+            <div class="charts-container">
+                <div class="chart-box"><canvas id="chartCaidaVelocidad" height="105"></canvas></div>
+                <div class="chart-box"><canvas id="chartCaidaAceleracion" height="105"></canvas></div>
+                <div class="chart-box"><canvas id="chartCaidaAltura" height="105"></canvas></div>
+            </div>
+
+            <h2 style="color:#38bdf8; border-bottom:2px solid #334155; padding-bottom:8px; margin-top:30px;">Tabla de Valores Experimentales (Caída Libre)</h2>
+            <div class="table-container">
+                <table id="caidaDataTable">
+                    <thead>
+                        <tr>
+                            <th>Tiempo (s)</th>
+                            <th>Altura Descendida (m)</th>
+                            <th>Posición Y (m)</th>
+                            <th>Velocidad (m/s)</th>
+                            <th>Aceleración (m/s²)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="caidaTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Simulacion -->
+    <div id="simTab" class="tab-content">
+        <div class="status" id="statusSimText">🎮 Escena lista: elige un escenario y objeto, luego presiona "Soltar / Iniciar".</div>
+
+        <div class="grid-layout">
+            <div class="control-panel">
+                <div class="step-title">1. ESCENARIO Y OBJETO PREDETERMINADO</div>
+                <label for="simEscena">Escenario de Laboratorio:</label>
+                <select id="simEscena" onchange="actualizarControlesSim()">
+                    <option value="caida" selected>🏢 Caída Libre desde Pared / Torre</option>
+                    <option value="mru_mrua">🏁 Pista Horizontal (MRU / MRUA)</option>
+                    <option value="rampa">📐 Plano Inclinado (Rampa)</option>
+                    <option value="tiro_vertical">🚀 Tiro Vertical (Lanzamiento Arriba)</option>
+                </select>
+
+                <label for="simObjeto">Objeto Predeterminado:</label>
+                <select id="simObjeto" onchange="aplicarPresetObjeto()">
+                    <option value="tenis" selected>🎾 Pelota de Tenis (0.06 kg, k = 0.02)</option>
+                    <option value="esfera">⚙️ Esfera Metálica (0.50 kg, k = 0.005)</option>
+                    <option value="balon">🏀 Balón Ligero (0.25 kg, k = 0.08)</option>
+                    <option value="pluma">🪶 Pluma / Objeto con Alto Arrastre (0.02 kg, k = 0.25)</option>
+                    <option value="canica">🔮 Canica Pesada (1.20 kg, k = 0.002)</option>
+                </select>
+
+                <div class="step-title">2. PARÁMETROS DEL ESCENARIO</div>
+
+                <!-- Parametros caida -->
+                <div id="simCaidaControls">
+                    <div style="display:flex; gap:10px;">
+                        <div style="flex:1;">
+                            <label for="simAltura">Altura del Muro (m):</label>
+                            <input type="number" id="simAltura" value="5.0" min="0.5" max="40" step="0.5" style="width:90%;" onchange="dibujarEscenaInicialSim()">
+                        </div>
+                        <div style="flex:1;">
+                            <label for="simMasa">Masa (kg):</label>
+                            <input type="number" id="simMasa" value="0.06" min="0.01" max="20" step="0.01" style="width:90%;">
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:10px; margin-top:8px;">
+                        <div style="flex:1;">
+                            <label for="simDrag">Resistencia Aire (k):</label>
+                            <input type="number" id="simDrag" value="0.02" min="0" max="2" step="0.01" style="width:90%;">
+                        </div>
+                        <div style="flex:1;">
+                            <label for="simGravedad">Gravedad g (m/s²):</label>
+                            <input type="number" id="simGravedad" value="9.81" min="1" max="25" step="0.01" style="width:90%;">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Parametros pista -->
+                <div id="simPistaControls" style="display:none;">
+                    <div style="display:flex; gap:10px;">
+                        <div style="flex:1;">
+                            <label for="simDistancia">Longitud Pista (m):</label>
+                            <input type="number" id="simDistancia" value="10.0" min="1" max="60" step="0.5" style="width:90%;" onchange="dibujarEscenaInicialSim()">
+                        </div>
+                        <div style="flex:1;">
+                            <label for="simVelInicial">Velocidad Inicial v₀ (m/s):</label>
+                            <input type="number" id="simVelInicial" value="2.0" min="0" max="35" step="0.5" style="width:90%;">
+                        </div>
+                    </div>
+                    <div style="margin-top:8px;">
+                        <label for="simAceleracion">Aceleración a (m/s² — pon 0 para MRU):</label>
+                        <input type="number" id="simAceleracion" value="1.5" min="-15" max="20" step="0.1" style="width:95%;">
+                    </div>
+                </div>
+
+                <!-- Parametros rampa -->
+                <div id="simRampaControls" style="display:none;">
+                    <div style="display:flex; gap:10px;">
+                        <div style="flex:1;">
+                            <label for="simRampaLongitud">Longitud Rampa (m):</label>
+                            <input type="number" id="simRampaLongitud" value="6.0" min="1" max="30" step="0.5" style="width:90%;" onchange="dibujarEscenaInicialSim()">
+                        </div>
+                        <div style="flex:1;">
+                            <label for="simRampaAngulo">Ángulo θ (grados 5°–60°):</label>
+                            <input type="number" id="simRampaAngulo" value="25" min="5" max="60" step="1" style="width:90%;" onchange="dibujarEscenaInicialSim()">
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:10px; margin-top:8px;">
+                        <div style="flex:1;">
+                            <label for="simRampaFriccion">Fricción μ (0 = sin fricción):</label>
+                            <input type="number" id="simRampaFriccion" value="0.05" min="0" max="0.8" step="0.01" style="width:90%;">
+                        </div>
+                        <div style="flex:1;">
+                            <label for="simRampaGravedad">Gravedad g (m/s²):</label>
+                            <input type="number" id="simRampaGravedad" value="9.81" min="1" max="25" step="0.01" style="width:90%;">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Parametros tiro vertical -->
+                <div id="simTiroVerticalControls" style="display:none;">
+                    <div style="display:flex; gap:10px;">
+                        <div style="flex:1;">
+                            <label for="simTiroVelIni">Velocidad Inicial Arriba v₀ (m/s):</label>
+                            <input type="number" id="simTiroVelIni" value="8.0" min="1" max="30" step="0.5" style="width:90%;">
+                        </div>
+                        <div style="flex:1;">
+                            <label for="simTiroGravedad">Gravedad g (m/s²):</label>
+                            <input type="number" id="simTiroGravedad" value="9.81" min="1" max="25" step="0.01" style="width:90%;" onchange="dibujarEscenaInicialSim()">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="sim-actions-row">
+                    <button id="simStartBtn" class="btn-process" onclick="iniciarSimulacion()">▶️ Soltar / Iniciar</button>
+                    <button id="simPauseBtn" class="btn-secondary" onclick="pausarSimulacion()">⏸️ Pausa</button>
+                    <button id="simResetBtn" class="btn-secondary" onclick="reiniciarSimulacion()">🔄 Reiniciar</button>
+                </div>
+
+                <button id="simDownloadBtn" class="btn-download" style="display:none; margin-top:8px; width:100%; text-align:center;" onclick="exportarSimulacionExcel()">📥 Guardar Simulación en Excel (.xlsx)</button>
+            </div>
+
+            <div class="viewer-panel">
+                <canvas id="simCanvas" width="480" height="360"></canvas>
+            </div>
+        </div>
+
+        <div class="physics-card" id="simPhysicsCard">
+            <h3>📊 Resultados de la Simulación</h3>
+            <p id="simExplicacion"></p>
+            <div class="metrics-grid">
+                <div class="metric-box">Desplazamiento<span id="sDist">0.00 m</span></div>
+                <div class="metric-box">Tiempo Total<span id="sTiempo">0.00 s</span></div>
+                <div class="metric-box">Velocidad Inicial (v₀)<span id="sVelIni">0.00 m/s</span></div>
+                <div class="metric-box">Velocidad Final (v_f)<span id="sVelFin">0.00 m/s</span></div>
+                <div class="metric-box">Aceleración Media<span id="sAcc">0.00 m/s²</span></div>
+            </div>
+            <div class="comparison-banner" id="simComparacion"></div>
+        </div>
+
+        <!-- Ficha simulacion -->
+        <div class="report-card" id="simReportCard">
+            <div class="report-header">
+                <div class="report-title-group">
+                    <span class="report-badge">FICHA DE SIMULACIÓN • HOLOBODY</span>
+                    <h3 id="repSimTitulo">Reporte de Simulación Interactiva</h3>
+                    <div class="report-meta" id="repSimFecha">Generado automáticamente</div>
+                </div>
+                <div class="report-actions">
+                    <button class="btn-save-history" id="saveSimHistoryBtn" onclick="guardarReporteEnHistorial('sim', this)">💾 Guardar en Historial</button>
+                    <button class="btn-copy-report" id="copySimReportBtn" onclick="copiarReporte('sim')">📋 Copiar Reporte</button>
+                </div>
+            </div>
+            <div class="report-grid" id="repSimGrid"></div>
+            <div class="report-conclusion" id="repSimConclusion"></div>
+        </div>
+
+        <!-- Graficas y tabla simulacion -->
+        <div class="results-section" id="simResultsSection">
+            <h2 style="color:#38bdf8; border-bottom:2px solid #334155; padding-bottom:8px;">Gráficas de la Simulación</h2>
+            <div class="charts-container">
+                <div class="chart-box"><canvas id="chartSimPosicion" height="105"></canvas></div>
+                <div class="chart-box"><canvas id="chartSimVelocidad" height="105"></canvas></div>
+                <div class="chart-box"><canvas id="chartSimAceleracion" height="105"></canvas></div>
+            </div>
+
+            <h2 style="color:#38bdf8; border-bottom:2px solid #334155; padding-bottom:8px; margin-top:30px;">Tabla de Datos Simulados</h2>
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Tiempo (s)</th>
+                            <th>Posición / Altura (m)</th>
+                            <th>Velocidad (m/s)</th>
+                            <th>Aceleración (m/s²)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="simTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Historial local -->
+    <section class="history-section" id="historySection" aria-label="Historial personal de experimentos">
+        <div class="history-header">
+            <div>
+                <h2>🕒 Mi Historial Local de Experimentos</h2>
+                <div class="history-sub">Guardado privado en este navegador (<code>localStorage</code>) — solo tú ves tus registros aquí.</div>
+            </div>
+            <div class="history-controls">
+                <button class="btn-secondary" id="toggleHistoryBtn" onclick="toggleHistorialLista()">Ocultar / Mostrar</button>
+                <button class="btn-clear-history" onclick="limpiarHistorialLocal()">🗑️ Borrar Historial</button>
+            </div>
+        </div>
+        <div class="history-list" id="historyList"></div>
+    </section>
+</div>
+
+<!-- Asistente -->
+<button class="assistant-fab" onclick="toggleAssistant()" aria-label="Abrir asistente de ayuda">
+    💬 Asistente HOLOBODY
+</button>
+
+<aside id="assistantDrawer" class="assistant-drawer" aria-label="Asistente de dudas frecuentes">
+    <div class="assistant-header">
+        <h3>🤖 Asistente IA Nivel 1</h3>
+        <button class="assistant-close" onclick="toggleAssistant()">✕</button>
+    </div>
+
+    <div class="assistant-search-bar">
+        <input
+            type="text"
+            id="assistantSearchInput"
+            class="assistant-search-input"
+            placeholder="🔍 Escribe tu duda (ej. rampa, tiro, historial, calibrar, color)..."
+            oninput="renderFaqMenu()"
+        >
+        <button class="btn-diag-ai" onclick="diagnosticarUltimoAnalisis()">✨ Diagnosticar mi último análisis</button>
+    </div>
+
+    <div class="assistant-topics">
+        <button class="topic-pill active" onclick="seleccionarTema('todos', this)">Todas</button>
+        <button class="topic-pill" onclick="seleccionarTema('calibracion', this)">Calibración</button>
+        <button class="topic-pill" onclick="seleccionarTema('deteccion', this)">Detección</button>
+        <button class="topic-pill" onclick="seleccionarTema('fisica', this)">Física / Sim</button>
+    </div>
+
+    <div class="assistant-body" id="assistantBody"></div>
+</aside>
+
+    <script src="app.js"></script>
+</body>
+</html>
